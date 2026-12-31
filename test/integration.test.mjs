@@ -52,6 +52,10 @@ test('Config schema 解析默认值，只保留 HTML 生成流程需要的配置
   assert.equal(parsed.requestTimeoutMs, 30000);
   assert.equal(parsed.oauthAuthorizeUrl, 'https://axirow.ai/connect/authorize');
   assert.equal(
+    new URL(parsed.tokenPageUrl).searchParams.get('dsh-plugin-name'),
+    'dsh-ai-html-report',
+  );
+  assert.equal(
     parsed.oauthTokenUrl,
     'https://axirow.ai/external/abi_shakespeare/oauth/token',
   );
