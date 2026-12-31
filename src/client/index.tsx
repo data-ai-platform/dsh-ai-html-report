@@ -1220,6 +1220,8 @@ function DomeryLoginPrompt({
 const PANEL_ID = 'ai-html-dashboard';
 /** dsh-ai-data-dashboard 的「看板」主面板提供的 HTML 报告来源子槽位。 */
 const DASHBOARD_REPORT_SLOT = 'ai-dashboard.dashboards.html-report';
+/** 没有 dashboard 时，visual-report 的独立「看板」也充当宿主，使用自己的槽位避免与 dashboard 重复声明。 */
+const VISUAL_REPORT_HUB_SLOT = 'ai-visual-data-report.dashboards.html-report';
 /** dashboard 1.3.18+ 声明此槽位，表示它的「看板」菜单会把样式同步到本插件 Host。 */
 const DASHBOARD_STYLE_SYNC_SLOT = 'ai-dashboard.dashboards.shared-style';
 
@@ -1895,7 +1897,8 @@ export function apply(ctx: ClientContext): void {
     let workbenchActive = false;
     let styleSyncActive = false;
     let standaloneDispose: (() => void) | undefined;
-    let embeddedDispose: (() => void) | undefined;
+    const embeddedDisposers = new Map<string, () => void>();
+    let workbenchProviders = 0;
     let styleDispose: (() => void) | undefined;
 
     const onDeepLinkClick = (event: MouseEvent): void => {
@@ -1973,21 +1976,33 @@ export function apply(ctx: ClientContext): void {
       ));
     };
 
-    const stopWorkbench = pluginSlots.inject(DASHBOARD_REPORT_SLOT, () => {
+    const enterWorkbench = (slotName: string): (() => void) => {
       workbenchActive = true;
       stopStandalone();
       stopStyleSelector();
-      embeddedDispose = pluginSlots.register(
-        { name: DASHBOARD_REPORT_SLOT, locale: LOCALE_NAMESPACE },
+      embeddedDisposers.set(slotName, pluginSlots.register(
+        { name: slotName, locale: LOCALE_NAMESPACE },
         (props: WorkbenchReportProps) => <ArtifactsPage t={props.t} active={props.active !== false} />,
-      );
+      ));
       return () => {
-        embeddedDispose?.();
-        embeddedDispose = undefined;
-        workbenchActive = false;
-        startStandalone();
-        if (!styleSyncActive) startStyleSelector();
+        const dispose = embeddedDisposers.get(slotName);
+        embeddedDisposers.delete(slotName);
+        dispose?.();
+        workbenchProviders = Math.max(0, workbenchProviders - 1);
+        if (workbenchProviders === 0) {
+          workbenchActive = false;
+          startStandalone();
+          if (!styleSyncActive) startStyleSelector();
+        }
       };
+    };
+    const stopDashboardWorkbench = pluginSlots.inject(DASHBOARD_REPORT_SLOT, () => {
+      workbenchProviders += 1;
+      return enterWorkbench(DASHBOARD_REPORT_SLOT);
+    });
+    const stopVisualWorkbench = pluginSlots.inject(VISUAL_REPORT_HUB_SLOT, () => {
+      workbenchProviders += 1;
+      return enterWorkbench(VISUAL_REPORT_HUB_SLOT);
     });
     const stopStyleSync = pluginSlots.inject(DASHBOARD_STYLE_SYNC_SLOT, () => {
       styleSyncActive = true;
@@ -2005,10 +2020,11 @@ export function apply(ctx: ClientContext): void {
     return () => {
       document.removeEventListener('click', onDeepLinkClick, true);
       disposed = true;
-      stopWorkbench();
+      stopDashboardWorkbench();
+      stopVisualWorkbench();
       stopStyleSync();
-      embeddedDispose?.();
-      embeddedDispose = undefined;
+      for (const dispose of embeddedDisposers.values()) dispose();
+      embeddedDisposers.clear();
       stopStandalone();
       stopStyleSelector();
     };

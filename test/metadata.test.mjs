@@ -143,8 +143,18 @@ test('客户端只注册 HTML 生成相关工具视图，不再有知识库列�
   assert.match(source, /name: 'sidebar\.panellist',\s*id: PANEL_ID/, '独立安装时必须保留自己的左侧栏入口');
   assert.match(
     source,
-    /pluginSlots\.inject\(DASHBOARD_REPORT_SLOT, \(\) => \{[\s\S]*?name: DASHBOARD_REPORT_SLOT/,
+    /pluginSlots\.inject\(DASHBOARD_REPORT_SLOT, \(\) => \{[\s\S]*?enterWorkbench\(DASHBOARD_REPORT_SLOT\)/,
     '必须向看板贡献 HTML 报告来源',
+  );
+  assert.match(
+    source,
+    /const VISUAL_REPORT_HUB_SLOT = 'ai-visual-data-report\.dashboards\.html-report'/,
+    'visual-report 独立看板必须使用自己的槽位，避免与 dashboard 重复声明',
+  );
+  assert.match(
+    source,
+    /pluginSlots\.inject\(VISUAL_REPORT_HUB_SLOT, \(\) => \{[\s\S]*?enterWorkbench\(VISUAL_REPORT_HUB_SLOT\)/,
+    '必须向 visual-report 独立看板贡献 HTML 报告来源',
   );
   assert.match(source, /if \(!workbenchActive\) startStandalone\(\);/, '共享看板存在时不得注册独立侧栏入口');
   assert.match(source, /workbenchActive = true;[\s\S]*?stopStandalone\(\);/, '共享看板出现后应撤销独立入口');
