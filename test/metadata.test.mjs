@@ -103,7 +103,7 @@ test('国际化字典：zh / en 键一致且登录状态、卡片文案齐全', 
     'titleRepos', 'titleAskNew', 'titleAskFollowup', 'titleFiles', 'titleUpload', 'titleDatasource',
     'groupUser', 'groupShared', 'groupMarket', 'toolListRepos', 'toolAsk', 'toolMakePpt',
     'toolMakeIllustrationReport', 'toolWorkspaceFiles', 'toolUpload', 'toolDatasource',
-    'artifactTypePpt', 'artifactTypeIllustration', 'viewKnowledgeBase',
+    'viewKnowledgeBase',
   ]) {
     assert.equal(removed in zh, false, `中文词典不应再包含 ${removed}`);
     assert.equal(removed in en, false, `英文词典不应再包含 ${removed}`);
@@ -157,19 +157,19 @@ test('国际化字典包含左侧数据看板面板的文案', () => {
   for (const locale of ['zh', 'en']) {
     const messages = readJson(`locale/${locale}.json`).messages;
     for (const key of [
-      'panelLabel', 'artifactsPageTitle', 'artifactsPageHint', 'artifactsRefresh',
-      'artifactsLoading', 'artifactsEmpty', 'artifactsLoadError', 'artifactsRemove', 'artifactsCount',
+      'panelLabel', 'artifactTypePpt', 'artifactTypeIllustration', 'artifactTypeTabsAria', 'artifactsPageTitle', 'artifactsPageHint', 'artifactsRefresh',
+      'artifactsLoading', 'artifactsEmpty', 'artifactsEmptyForType', 'artifactsLoadError', 'artifactsRemove', 'artifactsCount',
       'artifactsTabOverview',
     ]) {
       assert.equal(typeof messages[key], 'string', `${locale}.${key}`);
       assert.ok(messages[key].length > 0, `${locale}.${key}`);
     }
   }
-  assert.equal(readJson('locale/zh.json').messages.panelLabel, '数据看板');
+  assert.equal(readJson('locale/zh.json').messages.panelLabel, '看板');
   assert.equal(readJson('locale/zh.json').messages.artifactsTabOverview, '总览');
   // 左侧面板顶部是「总览 + 每个产物一个 tab」，点开 tab / 预览都在面板内就地加载 iframe，不切换主面板。
   const source = readFileSync(join(root, 'src/client/index.tsx'), 'utf8');
-  assert.equal(source.includes('selectPanel'), false, '左侧面板预览不应切换主面板');
+  assert.match(source, /layout\.selectPanel\(PANEL_ID\)/, '会话链接定位产物时应切到看板面板');
   assert.match(source, /t\('artifactsTabOverview'\)/, '面板顶部必须有「总览」tab');
   assert.match(source, /setActiveTab\(artifactTabKey\(item\)\)/, '每个产物应有自己的 tab，点击直接预览');
   assert.match(source, /artifactTitle\(item\)/, '产物 tab 应使用可读报告名');

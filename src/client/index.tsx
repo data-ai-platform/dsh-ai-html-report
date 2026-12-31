@@ -2,7 +2,7 @@ import { createPluginUpdates, updateLocale } from '@data-ai-platform/dsh-plugin-
 import { observePreviewVisibility } from './preview-visibility.ts';
 import { version } from '../../package.json';
 import history from '../../release-notes.json';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client';
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client';
@@ -15,6 +15,13 @@ import {
 } from '../fragment.ts';
 import { normalizeReportStyle, REPORT_STYLES } from '../styles.ts';
 import { fetchWithRetry } from '../fetch-retry.ts';
+import {
+  clearArtifactEntryRequest,
+  getArtifactEntryRequest,
+  requestArtifactEntry,
+  subscribeArtifactEntryRequests,
+} from '../artifact-entry.ts';
+import { parseDashboardDeepLinkTarget } from '../deep-link.ts';
 import zhLocale from '../../locale/zh.json';
 import enLocale from '../../locale/en.json';
 
@@ -174,12 +181,12 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
 
 function PlatformLink({ url, t }: { url: string; t: Translate }) {
   if (!url) return null;
-  return <a style={link} href={url} target="_blank" rel="noreferrer">{t('viewOnPlatform')}</a>;
+  return <a data-ai-dashboard-external="" style={link} href={url} target="_blank" rel="noreferrer">{t('viewOnPlatform')}</a>;
 }
 
 function PlatformButton({ url, label }: { url: string; label: string }) {
   if (!url) return null;
-  return <a style={outlineButton} href={url} target="_blank" rel="noreferrer">{label}</a>;
+  return <a data-ai-dashboard-external="" style={outlineButton} href={url} target="_blank" rel="noreferrer">{label}</a>;
 }
 
 function inline(text: string): ReactNode[] {
@@ -594,7 +601,7 @@ function ArtifactsTurnTail({ turn, useChat, openPreview, t, lang }: ArtifactsTai
           fileName: meta.fileName,
         })}>{t('artifactPreview')}</button>
         {meta.platformUrl &&
-          <a style={link} href={meta.platformUrl} target="_blank" rel="noreferrer">{t('artifactOpenInPlatform')}</a>}
+          <a data-ai-dashboard-external="" style={link} href={meta.platformUrl} target="_blank" rel="noreferrer">{t('artifactOpenInPlatform')}</a>}
       </div>
     </div>)}
     <Version t={{ lang }} />
@@ -802,7 +809,7 @@ function ArtifactTabBody({ useTabInfo, t }: SidebarTabProps) {
       <span style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {target.fileName}
       </span>
-      <a style={outlineButton} href={platformUrl} target="_blank" rel="noreferrer">{t('artifactOpenInPlatform')}</a>
+      <a data-ai-dashboard-external="" style={outlineButton} href={platformUrl} target="_blank" rel="noreferrer">{t('artifactOpenInPlatform')}</a>
     </div>
     <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
       <ArtifactPreviewFrame
@@ -1210,6 +1217,7 @@ const DASHBOARD_REPORT_SLOT = 'ai-dashboard.dashboards.html-report';
 const DASHBOARD_STYLE_SYNC_SLOT = 'ai-dashboard.dashboards.shared-style';
 
 type StoredArtifact = {
+  artifactType: ArtifactType;
   conversationId: string;
   fileName: string;
   sourcePath: string;
@@ -1217,6 +1225,21 @@ type StoredArtifact = {
   title: string;
   createdAt: string;
 };
+
+type ArtifactType = 'html' | 'ppt' | 'illustration';
+const ARTIFACT_TYPE_TABS: { id: ArtifactType; labelKey: string }[] = [
+  { id: 'html', labelKey: 'artifactTypeHtml' },
+  { id: 'ppt', labelKey: 'artifactTypePpt' },
+  { id: 'illustration', labelKey: 'artifactTypeIllustration' },
+];
+
+function artifactTypeLabel(type: ArtifactType, t: Translate): string {
+  switch (type) {
+    case 'ppt': return t('artifactTypePpt');
+    case 'illustration': return t('artifactTypeIllustration');
+    default: return t('artifactTypeHtml');
+  }
+}
 
 type MainPanelProps = {
   t: Translate;
@@ -1251,6 +1274,7 @@ async function fetchStoredArtifacts(signal?: AbortSignal): Promise<StoredArtifac
   }
   if (!Array.isArray(payload?.artifacts)) return [];
   return payload.artifacts.filter(isStoredArtifact).map((item) => ({
+    artifactType: 'html' as const,
     conversationId: item.conversationId,
     fileName: item.fileName,
     sourcePath: typeof item.sourcePath === 'string' ? item.sourcePath : '',
@@ -1319,7 +1343,13 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [artifactType, setArtifactType] = useState<ArtifactType>('html');
   const [activeTab, setActiveTab] = useState<string>(OVERVIEW_TAB);
+  const pendingArtifact = useSyncExternalStore(
+    subscribeArtifactEntryRequests,
+    getArtifactEntryRequest,
+    getArtifactEntryRequest,
+  );
 
   useEffect(() => {
     if (!active) return undefined;
@@ -1347,6 +1377,36 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
     }
   }, [artifacts, activeTab]);
 
+  // 会话链接被捕获后，切到对应产物并选中。
+  useEffect(() => {
+    if (!active || loading || error || pendingArtifact === undefined) return;
+    const match = artifacts.find((item) => item.conversationId === pendingArtifact.conversationId
+      && (pendingArtifact.fileName === undefined || item.fileName === pendingArtifact.fileName));
+    if (match !== undefined) {
+      setArtifactType(match.artifactType);
+      setActiveTab(artifactTabKey(match));
+      clearArtifactEntryRequest(pendingArtifact.token);
+      return;
+    }
+    if (pendingArtifact.fileName) {
+      const fallback: StoredArtifact = {
+        artifactType: 'html',
+        conversationId: pendingArtifact.conversationId,
+        fileName: pendingArtifact.fileName,
+        sourcePath: '',
+        platformUrl: '',
+        title: pendingArtifact.fileName,
+        createdAt: '',
+      };
+      setArtifacts((current) => current.some((item) => artifactTabKey(item) === artifactTabKey(fallback))
+        ? current
+        : [fallback, ...current]);
+      setArtifactType('html');
+      setActiveTab(artifactTabKey(fallback));
+    }
+    clearArtifactEntryRequest(pendingArtifact.token);
+  }, [active, artifacts, error, loading, pendingArtifact]);
+
   async function remove(item: StoredArtifact) {
     setError('');
     try {
@@ -1358,12 +1418,47 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
     }
   }
 
+  const counts: Record<ArtifactType, number> = { html: 0, ppt: 0, illustration: 0 };
+  for (const item of artifacts) counts[item.artifactType] += 1;
+  const visible = artifacts.filter((item) => item.artifactType === artifactType);
   const current = activeTab === OVERVIEW_TAB
     ? undefined
     : artifacts.find((item) => artifactTabKey(item) === activeTab);
 
   return (
     <div style={{ boxSizing: 'border-box', height: '100%', display: 'flex', flexDirection: 'column', color: 'var(--dsw-alias-label-primary, #1f2329)' }}>
+      <div
+        role="tablist"
+        aria-label={t('artifactTypeTabsAria')}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 2,
+          padding: '0 20px',
+          borderBottom: '1px solid var(--dsw-alias-border-l1)',
+          overflowX: 'auto',
+          flex: 'none',
+        }}
+      >
+        {ARTIFACT_TYPE_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={artifactType === tab.id}
+            style={artifactsTabStyle(artifactType === tab.id)}
+            onClick={() => {
+              setArtifactType(tab.id);
+              setActiveTab(OVERVIEW_TAB);
+            }}
+          >
+            {t(tab.labelKey)}
+            <span style={{ marginInlineStart: 4, fontSize: 11, color: 'var(--dsw-alias-label-secondary, #8a929e)' }}>
+              {counts[tab.id]}
+            </span>
+          </button>
+        ))}
+      </div>
       <div style={{
         display: 'flex',
         alignItems: 'center',
@@ -1378,7 +1473,7 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
           style={artifactsTabStyle(activeTab === OVERVIEW_TAB)}
           onClick={() => setActiveTab(OVERVIEW_TAB)}
         >{t('artifactsTabOverview')}</button>
-        {artifacts.map((item) => (
+        {visible.map((item) => (
           <button
             key={artifactTabKey(item)}
             type="button"
@@ -1425,20 +1520,15 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
       ) : (
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '24px 32px' }}>
           <div style={{ maxWidth: 880, margin: '0 auto' }}>
-            <h1 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 600 }}>{t('artifactsPageTitle')}</h1>
-            <div style={{ ...muted, marginBottom: 14 }}>
-              {t('artifactsPageHint')}
-              {artifacts.length > 0 ? ` · ${t('artifactsCount', { total: artifacts.length })}` : ''}
-            </div>
             {error && <div style={{ ...card, marginBottom: 10, color: 'var(--dsw-alias-state-error-primary, #dc2626)' }}>
               {t('artifactsLoadError')}: {error}
             </div>}
-            {!loading && !error && artifacts.length === 0 && <div style={card}>
-              <div style={muted}>{t('artifactsEmpty')}</div>
+            {!loading && !error && visible.length === 0 && <div style={card}>
+              <div style={muted}>{t('artifactsEmptyForType', { type: artifactTypeLabel(artifactType, t) })}</div>
             </div>}
-            {artifacts.map((item) => <div key={artifactTabKey(item)} style={{ ...card, marginBottom: 10 }}>
+            {visible.map((item) => <div key={artifactTabKey(item)} style={{ ...card, marginBottom: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={badge}>{t('artifactTypeHtml')}</span>
+                <span style={badge}>{artifactTypeLabel(item.artifactType, t)}</span>
                 <span style={{ fontWeight: 600, wordBreak: 'break-all' }}>{artifactTitle(item)}</span>
               </div>
               {item.fileName && <div style={{ ...muted, marginTop: 4 }}>{item.fileName}</div>}
@@ -1447,7 +1537,7 @@ function ArtifactsPage({ t, active = true }: { t: Translate; active?: boolean })
               {item.createdAt && <div style={{ ...muted, marginTop: 4 }}>{formatArtifactTime(item.createdAt)}</div>}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
                 <button type="button" style={button} onClick={() => setActiveTab(artifactTabKey(item))}>{t('artifactPreview')}</button>
-                {item.platformUrl && <a style={outlineButton} href={item.platformUrl} target="_blank" rel="noreferrer">
+                {item.platformUrl && <a data-ai-dashboard-external="" style={outlineButton} href={item.platformUrl} target="_blank" rel="noreferrer">
                   {t('artifactOpenInPlatform')}
                 </a>}
                 <button type="button" style={{ ...button, marginInlineStart: 'auto' }} onClick={() => void remove(item)}>
@@ -1691,6 +1781,29 @@ export function apply(ctx: ClientContext): void {
     let embeddedDispose: (() => void) | undefined;
     let styleDispose: (() => void) | undefined;
 
+    const onDeepLinkClick = (event: MouseEvent): void => {
+      if (workbenchActive) return;
+      if (event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!(link instanceof HTMLAnchorElement)) return;
+      if (link.closest('[data-ai-dashboard-external]')) return;
+      const deepLink = parseDashboardDeepLinkTarget(link.href);
+      if (deepLink === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      requestArtifactEntry(deepLink.artifact);
+      try {
+        const layout = (ctx as unknown as {
+          get?: (name: string, strict?: boolean) => unknown;
+        }).get?.('layout') as { selectPanel?: (panelId: string | null) => void } | undefined;
+        if (typeof layout?.selectPanel === 'function') layout.selectPanel(PANEL_ID);
+      } catch {
+        // 宿主不支持切换面板时保持当前页面。
+      }
+    };
+    document.addEventListener('click', onDeepLinkClick, true);
+
     const stopStandalone = (): void => {
       const stop = standaloneDispose;
       standaloneDispose = undefined;
@@ -1726,7 +1839,7 @@ export function apply(ctx: ClientContext): void {
     };
 
     const startStyleSelector = (): void => {
-      if (disposed || styleSyncActive || styleDispose) return;
+      if (disposed || workbenchActive || styleSyncActive || styleDispose) return;
       styleDispose = composerInputSlots.inject('conversation.input.left', () => composerInputSlots.register(
         {
           name: 'conversation.input.left',
@@ -1741,6 +1854,7 @@ export function apply(ctx: ClientContext): void {
     const stopWorkbench = pluginSlots.inject(DASHBOARD_REPORT_SLOT, () => {
       workbenchActive = true;
       stopStandalone();
+      stopStyleSelector();
       embeddedDispose = pluginSlots.register(
         { name: DASHBOARD_REPORT_SLOT, locale: LOCALE_NAMESPACE },
         (props: WorkbenchReportProps) => <ArtifactsPage t={props.t} active={props.active !== false} />,
@@ -1750,6 +1864,7 @@ export function apply(ctx: ClientContext): void {
         embeddedDispose = undefined;
         workbenchActive = false;
         startStandalone();
+        if (!styleSyncActive) startStyleSelector();
       };
     });
     const stopStyleSync = pluginSlots.inject(DASHBOARD_STYLE_SYNC_SLOT, () => {
@@ -1763,9 +1878,10 @@ export function apply(ctx: ClientContext): void {
       };
     });
     if (!workbenchActive) startStandalone();
-    if (!styleSyncActive) startStyleSelector();
+    if (!styleSyncActive && !workbenchActive) startStyleSelector();
 
     return () => {
+      document.removeEventListener('click', onDeepLinkClick, true);
       disposed = true;
       stopWorkbench();
       stopStyleSync();
