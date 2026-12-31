@@ -1,3 +1,5 @@
+import { guardUpdates, maintenance } from '@data-ai-platform/dsh-plugin-sdk/host';
+import { reportActivity } from './activity.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Config, type DomeryConfig } from './config.ts';
@@ -52,6 +54,9 @@ interface ConnectionLike {
 }
 
 export function apply(ctx: Context, config: DomeryConfig): void {
+  const jobs = reportActivity(config.maxWaitMs);
+  const updates = maintenance('dsh-ai-html-report');
+  ctx.effect(() => guardUpdates(jobs.busy), name + '.updates');
   const getService = (
     typeof (ctx as unknown as { get?: GetService }).get === 'function'
       ? (ctx as unknown as { get: GetService }).get.bind(ctx)
@@ -82,6 +87,7 @@ export function apply(ctx: Context, config: DomeryConfig): void {
   const registerTools = (): void => {
     for (const dispose of toolDisposers) dispose();
     toolDisposers = domeryTools(config, oauth, {
+      jobs,
       getLocale: () => activeLocale,
       getStyle: () => activeStyle,
     })
@@ -170,6 +176,20 @@ export function apply(ctx: Context, config: DomeryConfig): void {
         effect: (fn: () => (() => void) | void, name?: string) => void;
         connection: ConnectionLike;
       };
+      scoped.effect(() => {
+        const dispose = scoped.connection.fetch.register({
+          path: '/api/dsh-ai-html-report/cloud',
+          methods: ['POST'],
+          requestBody: 'buffered',
+          fetch: async (request) => {
+            const input = await request.json().catch(() => null) as { action?: string } | null;
+            if (input?.action !== 'maintenance') return new Response(null, { status: 400 });
+            return Response.json(await updates(input), { headers: { 'cache-control': 'no-store' } });
+          },
+        });
+        return () => { void dispose(); };
+      }, name + '.update-api');
+
       scoped.effect(() => {
         const dispose = scoped.connection.fetch.register({
           path: '/api/ai-html-dashboard/locale',

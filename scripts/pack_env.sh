@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 
 cp -R lib package.json README.md cordis.patch.yml "$stage"/
-for dir in locale docs; do
+for dir in assets locale docs; do
   if [ -d "$dir" ]; then
     cp -R "$dir" "$stage"/
   fi

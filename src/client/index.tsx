@@ -1,5 +1,9 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client';
+import { createPluginUpdates, updateLocale } from '@data-ai-platform/dsh-plugin-sdk/client';
+import { observePreviewVisibility } from './preview-visibility.ts';
+import { version } from '../../package.json';
+import history from '../../release-notes.json';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client';
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client';
 import {
@@ -14,6 +18,13 @@ import { normalizeReportStyle, REPORT_STYLES } from '../styles.ts';
 import { fetchWithRetry } from '../fetch-retry.ts';
 import zhLocale from '../../locale/zh.json';
 import enLocale from '../../locale/en.json';
+
+declare const __AXIROW_ICON__: string;
+type ClientContext = Context & { slots: unknown };
+const { registerHome, startUpdates, Preferences, Version, usePluginView } = createPluginUpdates({
+  name: 'dsh-ai-html-report', version, history, label: 'AI HTML Report',
+  icon: __AXIROW_ICON__,
+});
 
 export const name = 'ai-html-dashboard';
 export const inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'locale'];
@@ -570,7 +581,7 @@ function artifactsOfTurn(
 }
 
 /** 回答结束后汇总本轮生成的产物：预览 + 去Axirow，不受工作步骤折叠影响。 */
-function ArtifactsTurnTail({ turn, useChat, openPreview, t }: ArtifactsTailProps) {
+function ArtifactsTurnTail({ turn, useChat, openPreview, t, lang }: ArtifactsTailProps & { lang: string }) {
   const items = useChat((snapshot) => artifactsOfTurn(snapshot, turn.turn));
   if (items.length === 0) return null;
   return <Shell title={t('titleArtifacts', { total: items.length })}>
@@ -593,6 +604,7 @@ function ArtifactsTurnTail({ turn, useChat, openPreview, t }: ArtifactsTailProps
           <a style={link} href={meta.platformUrl} target="_blank" rel="noreferrer">{t('artifactOpenInPlatform')}</a>}
       </div>
     </div>)}
+    <Version t={{ lang }} />
   </Shell>;
 }
 
@@ -616,12 +628,33 @@ type ArtifactPreviewState =
   | { kind: 'auth' }
   | { kind: 'error'; message: string };
 
+type PreviewProps = { src: string; title: string; t: Translate };
+
+function PreviewGuard() {
+  usePluginView(true);
+  return null;
+}
+
+function ArtifactPreviewFrame(props: PreviewProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (container.current) return observePreviewVisibility(container.current, setVisible);
+  }, []);
+
+  // Keep the report mounted to preserve user interaction when switching tabs.
+  return <div ref={container} style={{ display: 'flex', flexDirection: 'column', flex: 1, width: '100%', height: '100%', minWidth: 0, minHeight: 0 }}>
+    <ArtifactPreviewContent {...props} />
+    {visible && <PreviewGuard />}
+  </div>;
+}
+
 /**
  * 先探测预览接口，再由同源 iframe 加载 HTML（保留服务端为产物设置的 CSP）：
  * - Axirow登录失效（401）时展示可重新登录的面板，而不是把“code=131202…”直接渲染成页面；
  * - 重新登录成功后自动重试并加载原 HTML。
  */
-function ArtifactPreviewFrame({ src, title, t }: { src: string; title: string; t: Translate }) {
+function ArtifactPreviewContent({ src, title, t }: PreviewProps) {
   const [state, setState] = useState<ArtifactPreviewState>({ kind: 'loading' });
   const [reload, setReload] = useState(0);
   const [login, setLogin] = useState<DomeryLoginState>();
@@ -1559,6 +1592,8 @@ function ReportStyleSelect({ t }: { t: Translate }) {
 }
 
 export function apply(ctx: ClientContext): void {
+  registerHome(ctx);
+  ctx.effect(startUpdates, name + '.updates');
   const sidebarRight = (ctx as unknown as { sidebarRight: SidebarRightService }).sidebarRight;
   const sidebarRightTabs = (ctx as unknown as { sidebarRightTabs: SidebarRightTabsService }).sidebarRightTabs;
   const locale = (ctx as unknown as { locale: LocaleService }).locale;
@@ -1568,6 +1603,7 @@ export function apply(ctx: ClientContext): void {
     'ai-html-dashboard.locale',
   );
   const boundT = locale.bind(LOCALE_NAMESPACE);
+  const language = () => updateLocale(locale.getSnapshot?.()?.active ?? locale.getLocale().active);
 
   // 把当前界面语言上报给 Host，工具描述和追加到结论里的指令会跟着切换。
   const reportLocale = (): void => {
@@ -1625,7 +1661,7 @@ export function apply(ctx: ClientContext): void {
       id: 'ai-html-dashboard/artifacts',
       locale: LOCALE_NAMESPACE,
     },
-    (props: TurnTailProps) => <ArtifactsTurnTail {...props} openPreview={openPreview} />,
+    (props: TurnTailProps) => <ArtifactsTurnTail {...props} openPreview={openPreview} lang={language()} />,
   ));
 
   ctx.effect(() => sidebarRightTabs.register({
@@ -1753,16 +1789,19 @@ export function apply(ctx: ClientContext): void {
   const pluginConfigSlots = ctx.slots as unknown as PluginConfigSlots;
   pluginConfigSlots.inject('plugins.bundle.config', () => pluginConfigSlots.register(
     { name: 'plugins.bundle.config', key: 'dsh-ai-html-report', locale: LOCALE_NAMESPACE },
-    (props) => <DomeryAccountSettings
-      t={props.t}
-      getLocaleId={() => {
-        try {
-          return locale.getLocale().active;
-        } catch {
-          return undefined;
-        }
-      }}
-    />,
+    (props) => <>
+      <DomeryAccountSettings
+        t={props.t}
+        getLocaleId={() => {
+          try {
+            return locale.getLocale().active;
+          } catch {
+            return undefined;
+          }
+        }}
+      />
+      <Preferences t={{ lang: language() }} />
+    </>,
   ));
 
   // 从列表或详情页启用插件后，未登录就给出登录入口；已登录会自动收起。
