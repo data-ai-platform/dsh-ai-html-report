@@ -159,7 +159,7 @@ test('国际化字典包含左侧数据看板面板的文案', () => {
     for (const key of [
       'panelLabel', 'artifactTypePpt', 'artifactTypeIllustration', 'artifactTypeTabsAria', 'artifactsPageTitle', 'artifactsPageHint', 'artifactsRefresh',
       'artifactsLoading', 'artifactsEmpty', 'artifactsEmptyForType', 'artifactsLoadError', 'artifactsRemove', 'artifactsCount',
-      'artifactsTabOverview',
+      'artifactsTabOverview', 'uiSettingsTitle', 'uiSettingsHint', 'uiSettingSidebarHub', 'uiSettingsReset',
     ]) {
       assert.equal(typeof messages[key], 'string', `${locale}.${key}`);
       assert.ok(messages[key].length > 0, `${locale}.${key}`);
@@ -170,6 +170,8 @@ test('国际化字典包含左侧数据看板面板的文案', () => {
   // 左侧面板顶部是「总览 + 每个产物一个 tab」，点开 tab / 预览都在面板内就地加载 iframe，不切换主面板。
   const source = readFileSync(join(root, 'src/client/index.tsx'), 'utf8');
   assert.match(source, /layout\.selectPanel\(PANEL_ID\)/, '会话链接定位产物时应切到看板面板');
+  assert.match(source, /function HtmlReportInterfaceSettings/, '插件配置页必须提供侧边栏入口设置');
+  assert.match(source, /getHtmlReportUiSettings\(\)\.sidebarHub/, '看板入口需按设置取消固定');
   assert.match(source, /t\('artifactsTabOverview'\)/, '面板顶部必须有「总览」tab');
   assert.match(source, /setActiveTab\(artifactTabKey\(item\)\)/, '每个产物应有自己的 tab，点击直接预览');
   assert.match(source, /artifactTitle\(item\)/, '产物 tab 应使用可读报告名');

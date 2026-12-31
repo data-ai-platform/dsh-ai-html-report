@@ -22,6 +22,13 @@ import {
   subscribeArtifactEntryRequests,
 } from '../artifact-entry.ts';
 import { parseDashboardDeepLinkTarget } from '../deep-link.ts';
+import {
+  getHtmlReportUiSettings,
+  resetHtmlReportUiSettings,
+  subscribeHtmlReportUiSettings,
+  updateHtmlReportUiSettings,
+  type HtmlReportUiSettings,
+} from '../ui-settings.ts';
 import zhLocale from '../../locale/zh.json';
 import enLocale from '../../locale/en.json';
 
@@ -1674,6 +1681,116 @@ function ReportStyleSelect({ t }: { t: Translate }) {
   );
 }
 
+type SlotInjection = (callback: () => () => void) => () => void;
+
+/** 按界面入口设置注册/注销侧边栏固定入口；关闭后主面板与工具仍保留。 */
+function syncOptionalSlot(
+  inject: SlotInjection,
+  subscribe: (listener: () => void) => () => void,
+  enabled: () => boolean,
+  register: () => () => void,
+): () => void {
+  let stopInjection: (() => void) | undefined;
+  let stopRegistration: (() => void) | undefined;
+  const stop = () => {
+    const stopReg = stopRegistration;
+    stopRegistration = undefined;
+    stopReg?.();
+    const stopInject = stopInjection;
+    stopInjection = undefined;
+    stopInject?.();
+  };
+  const sync = () => {
+    if (enabled()) {
+      if (!stopInjection) {
+        stopInjection = inject(() => {
+          const stopReg = stopRegistration;
+          stopRegistration = undefined;
+          stopReg?.();
+          stopRegistration = register();
+          return () => {
+            const stopCurrent = stopRegistration;
+            stopRegistration = undefined;
+            stopCurrent?.();
+          };
+        });
+      }
+    } else {
+      stop();
+    }
+  };
+  const unsubscribe = subscribe(sync);
+  sync();
+  return () => {
+    unsubscribe();
+    stop();
+  };
+}
+
+const HTML_REPORT_UI_SETTING_ROWS: Array<{ key: keyof HtmlReportUiSettings; labelKey: string }> = [
+  { key: 'sidebarHub', labelKey: 'uiSettingSidebarHub' },
+];
+
+/** 插件详情页的界面入口开关：取消固定本插件添加的左侧边栏入口，不停用插件。 */
+function HtmlReportInterfaceSettings({ t }: { t: Translate }) {
+  const settings = useSyncExternalStore(
+    subscribeHtmlReportUiSettings,
+    getHtmlReportUiSettings,
+    getHtmlReportUiSettings,
+  );
+  return (
+    <section
+      aria-label={t('uiSettingsTitle')}
+      style={{
+        display: 'grid',
+        gap: 10,
+        paddingTop: 14,
+        borderTop: '1px solid var(--dsw-alias-border-l1)',
+        minWidth: 0,
+      }}
+    >
+      <div>
+        <div style={{ fontSize: 13, lineHeight: '20px', fontWeight: 600 }}>{t('uiSettingsTitle')}</div>
+        <div style={{ ...muted, marginTop: 2 }}>{t('uiSettingsHint')}</div>
+      </div>
+      <div style={{ display: 'grid', gap: 6 }}>
+        {HTML_REPORT_UI_SETTING_ROWS.map((row) => (
+          <label
+            key={row.key}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 12.5,
+              lineHeight: '20px',
+              cursor: 'pointer',
+              color: 'var(--dsw-alias-label-primary, #1f2329)',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={settings[row.key]}
+              onChange={(event) => {
+                updateHtmlReportUiSettings({ [row.key]: event.target.checked } as Partial<HtmlReportUiSettings>);
+              }}
+            />
+            <span>{t(row.labelKey)}</span>
+          </label>
+        ))}
+      </div>
+      <div>
+        <button
+          type="button"
+          onClick={() => { resetHtmlReportUiSettings(); }}
+          style={{ ...outlineButton, padding: '3px 9px' }}
+        >
+          {t('uiSettingsReset')}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function apply(ctx: ClientContext): void {
   registerHome(ctx);
   ctx.effect(startUpdates, name + '.updates');
@@ -1816,16 +1933,21 @@ export function apply(ctx: ClientContext): void {
         { name: 'main', key: PANEL_ID, locale: LOCALE_NAMESPACE },
         (props: MainPanelProps) => <StandaloneArtifactsPage {...props} />,
       ));
-      const stopSidebar = pluginSlots.inject('sidebar.panellist', () => pluginSlots.register(
-        {
-          name: 'sidebar.panellist',
-          id: PANEL_ID,
-          order: 20,
-          locale: LOCALE_NAMESPACE,
-          label: () => boundT('panelLabel'),
-        },
-        ArtifactsPanelIcon,
-      ));
+      const stopSidebar = syncOptionalSlot(
+        (callback) => pluginSlots.inject('sidebar.panellist', callback),
+        subscribeHtmlReportUiSettings,
+        () => getHtmlReportUiSettings().sidebarHub,
+        () => pluginSlots.register(
+          {
+            name: 'sidebar.panellist',
+            id: PANEL_ID,
+            order: 20,
+            locale: LOCALE_NAMESPACE,
+            label: () => boundT('panelLabel'),
+          },
+          ArtifactsPanelIcon,
+        ),
+      );
       standaloneDispose = () => {
         stopMain();
         stopSidebar();
@@ -1898,19 +2020,22 @@ export function apply(ctx: ClientContext): void {
   const pluginConfigSlots = ctx.slots as unknown as PluginConfigSlots;
   pluginConfigSlots.inject('plugins.bundle.config', () => pluginConfigSlots.register(
     { name: 'plugins.bundle.config', key: 'dsh-ai-html-report', locale: LOCALE_NAMESPACE },
-    (props) => <>
-      <DomeryAccountSettings
-        t={props.t}
-        getLocaleId={() => {
-          try {
-            return locale.getLocale().active;
-          } catch {
-            return undefined;
-          }
-        }}
-      />
-      <Preferences t={{ lang: language() }} />
-    </>,
+    (props) => (
+      <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+        <DomeryAccountSettings
+          t={props.t}
+          getLocaleId={() => {
+            try {
+              return locale.getLocale().active;
+            } catch {
+              return undefined;
+            }
+          }}
+        />
+        <HtmlReportInterfaceSettings t={props.t} />
+        <Preferences t={{ lang: language() }} />
+      </div>
+    ),
   ));
 
   // 从列表或详情页启用插件后，未登录就给出登录入口；已登录会自动收起。
