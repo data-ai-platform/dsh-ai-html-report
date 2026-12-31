@@ -53,7 +53,14 @@ interface ConnectionLike {
   };
 }
 
-export function apply(ctx: Context, config: DomeryConfig): void {
+export function apply(
+  ctx: Context & {
+    systemPrompt: {
+      section(entry: { name: string; order: number; text: string }): () => void;
+    };
+  },
+  config: DomeryConfig,
+): void {
   const jobs = reportActivity(config.maxWaitMs);
   const updates = maintenance('dsh-ai-html-report');
   ctx.effect(() => guardUpdates(jobs.busy), name + '.updates');
