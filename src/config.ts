@@ -2,7 +2,6 @@ import z from '@deepseek-ai/schemastery';
 import {
   DOMERY_BASE_URL,
   PLATFORM_URL_PREFIX,
-  TOKEN_PAGE_URL,
 } from './fragment.ts';
 
 export const API_URL = `${DOMERY_BASE_URL}/external/abi_shakespeare/openapi/open/skills`;
@@ -17,7 +16,6 @@ export const Config = z.object({
   oauthClientId: z.string().default('deepseek-harness'),
   oauthScope: z.string().default('skills'),
   oauthRedirectUri: z.string().default(''),
-  tokenPageUrl: z.string().default(TOKEN_PAGE_URL),
   platformUrlPrefix: z.string().default(PLATFORM_URL_PREFIX),
   tokenFile: z.string().default('~/.dsh/ai-html-dashboard/token'),
   sharedTokenFile: z.string().default('~/.dsh/ai-shared/token'),
@@ -39,7 +37,6 @@ export interface DomeryConfig {
   oauthClientId: string;
   oauthScope: string;
   oauthRedirectUri: string;
-  tokenPageUrl: string;
   platformUrlPrefix: string;
   tokenFile: string;
   sharedTokenFile?: string;

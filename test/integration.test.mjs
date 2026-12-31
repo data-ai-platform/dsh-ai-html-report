@@ -9,7 +9,6 @@ const config = {
   oauthClientId: 'deepseek-harness',
   oauthScope: 'skills',
   oauthRedirectUri: 'http://127.0.0.1:63164/ai-html-dashboard/oauth/callback',
-  tokenPageUrl: 'https://axirow.ai/skills-token',
   platformUrlPrefix: 'https://axirow.ai/ai-chat?conversation=',
   tokenFile: '/tmp/domery-integration/token',
   pollIntervalMs: 5,
@@ -51,10 +50,7 @@ test('Config schema 解析默认值，只保留 HTML 生成流程需要的配置
   assert.equal(parsed.maxWaitMs, 1800000);
   assert.equal(parsed.requestTimeoutMs, 30000);
   assert.equal(parsed.oauthAuthorizeUrl, 'https://axirow.ai/connect/authorize');
-  assert.equal(
-    new URL(parsed.tokenPageUrl).searchParams.get('dsh-plugin-name'),
-    'dsh-ai-html-report',
-  );
+  assert.equal('tokenPageUrl' in parsed, false, '不再提供 Token 页面配置');
   assert.equal(
     parsed.oauthTokenUrl,
     'https://axirow.ai/external/abi_shakespeare/oauth/token',
@@ -120,7 +116,7 @@ test('apply: 6 工具 + 1 SkillProvider + 1 系统提示段落，全部围绕 HT
   assert.match(skill.content, /html_report_oauth_login/);
   assert.match(skill.content, /html_report_generate/);
   assert.match(skill.content, /html_report_fetch_artifact/);
-  assert.match(skill.content, /skills-token/);
+  assert.doesNotMatch(skill.content, /skills-token/);
   for (const removed of [
     'list_repos', 'make_ppt', 'make_illustration_report', 'workspace_files',
   ]) {
